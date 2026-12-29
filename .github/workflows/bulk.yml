@@ -10,8 +10,9 @@ name: chess-bulk-fast
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '17 */12 * * *'   # resume twice a day; disable/delete this workflow after DONE
+  # NOTE: the every-12h schedule was removed on 2026-12-29 after the D1 account
+  # storage cap was reached; remaining archives are exported via export-daniel.yml
+  # instead of retrying D1 writes blindly. Re-add a schedule only after freeing space.
 
 jobs:
   bulk:
