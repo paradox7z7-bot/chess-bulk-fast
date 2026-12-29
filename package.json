@@ -1,0 +1,15 @@
+{
+  "name": "chess-bulk-fast",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node bulk_fast.mjs"
+  },
+  "dependencies": {
+    "chess.js": "^1.0.0-beta.8"
+  }
+}
