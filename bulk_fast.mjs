@@ -31,7 +31,9 @@ const FLUSH_ROWS = parseInt(process.env.FLUSH_ROWS || '90000', 10);
 const CHUNK_ROWS = parseInt(process.env.CHUNK_ROWS || '2000', 10);
 const SEEN_CAP = parseInt(process.env.SEEN_CAP || '1500000', 10);
 const REQ_DELAY_MS = parseInt(process.env.REQ_DELAY_MS || '300', 10);
-const STATE_DIR = process.env.STATE_DIR || './state_fast';
+const WRITE_MODE = (process.env.WRITE_MODE || 'd1').toLowerCase(); // 'd1' | 'jsonl'
+const OUT_DIR = process.env.OUT_DIR || './out';
+const STATE_DIR = process.env.STATE_DIR || (WRITE_MODE === 'jsonl' ? './state_fast_jsonl' : './state_fast');
 const LOG_FILE = process.env.LOG_FILE || `bulk_${PLAYERS.join('+')}_${SHARD_INDEX}of${SHARD_COUNT}.log`;
 
 const OVERFLOW = [
@@ -178,7 +180,7 @@ async function setupCloudflare() {
 }
 
 // ---------- progress state (KV + local file), per player+shard ----------
-function stateKey(player) { return `bulkfast::${player}::${SHARD_INDEX}/${SHARD_COUNT}`; }
+function stateKey(player) { return `${WRITE_MODE === 'jsonl' ? 'bulkfast_jsonl' : 'bulkfast'}::${player}::${SHARD_INDEX}/${SHARD_COUNT}`; }
 function stateFile(player) { return path.join(STATE_DIR, `${player}_${SHARD_INDEX}of${SHARD_COUNT}.json`); }
 const doneByPlayer = new Map(); // player -> Set<url>
 const lastSaveAt = new Map();
@@ -232,6 +234,7 @@ let bufMap = new Map();       // hash(number) -> {fen, moves, name}
 let seenSet = new Set();      // hashes already sent this run (capped)
 let pendingDone = [];         // {player,url} merged since last flush
 let totalNew = 0;
+let flushPart = 0;
 let archivesThisRun = 0;
 let uniqueSeenThisRun = 0;
 
@@ -268,6 +271,23 @@ async function flush(forceMark = true) {
     for (const p of players) await saveState(p);
   };
   if (!bufMap.size) { await markDone(); return; }
+
+  if (WRITE_MODE === 'jsonl') {
+    // Lossless export instead of D1 writes (used when the D1 account storage cap is reached).
+    // One .jsonl part file per flush; progress keys are namespaced separately (bulkfast_jsonl::)
+    // so a later D1 run still sees these archives as not-yet-loaded.
+    const rows = [...bufMap.entries()];
+    bufMap = new Map();
+    fs.mkdirSync(OUT_DIR, { recursive: true });
+    flushPart++;
+    const file = `part_${String(flushPart).padStart(3, '0')}.jsonl`;
+    const lines = rows.map(([h, e]) => JSON.stringify({ h, fen: e.fen, m: e.moves, n: e.name })).join('\n') + '\n';
+    fs.writeFileSync(path.join(OUT_DIR, file), lines);
+    totalNew += rows.length;
+    log(`  [export] file=${file} rows=${rows.length} totalExported=${totalNew}`);
+    await markDone();
+    return;
+  }
 
   const byDb = new Map();
   for (const [hash, e] of bufMap) {
@@ -330,7 +350,7 @@ async function seedFromOldLog() {
 
 // ---------- main ----------
 async function main() {
-  log(`START_FAST players=${PLAYERS.join(',')} shard=${SHARD_INDEX}/${SHARD_COUNT} flushRows=${FLUSH_ROWS} chunk=${CHUNK_ROWS} test=${TEST} seed=${SEED} maxMinutes=${MAX_MINUTES}`);
+  log(`START_FAST players=${PLAYERS.join(',')} shard=${SHARD_INDEX}/${SHARD_COUNT} flushRows=${FLUSH_ROWS} chunk=${CHUNK_ROWS} test=${TEST} seed=${SEED} maxMinutes=${MAX_MINUTES} write=${WRITE_MODE}`);
   if (!TEST) await setupCloudflare();
   if (SEED) { await seedFromOldLog(); process.exit(0); }
 
